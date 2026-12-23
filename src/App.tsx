@@ -7,7 +7,8 @@ import { consumeSharedPhoto } from './lib/shareTarget'
 import { AuthScreen } from './components/AuthScreen'
 import { UpdatePasswordScreen } from './components/UpdatePasswordScreen'
 import { CaptureFab } from './components/CaptureFab'
-import { SharedItemView } from './components/SharedItemView'
+import { SharedItemView, type AddSharedResult } from './components/SharedItemView'
+import { findItemDuplicates } from './lib/duplicates'
 import { SearchResults } from './components/SearchResults'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { TrashPanel } from './components/TrashPanel'
@@ -41,6 +42,7 @@ import { OnboardingTour } from './components/OnboardingTour'
 import { useOnboardingTour } from './hooks/useOnboardingTour'
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
 import { App as CapApp } from '@capacitor/app'
+import { useSharedAppLinks } from './hooks/useSharedAppLinks'
 import { AccessionDocument } from './components/accession/AccessionDocument'
 import { enablePushNotifications, disablePushNotifications } from './lib/notifications'
 import { NoteCard } from './components/NoteCard'
@@ -76,6 +78,18 @@ const DocumentUploader = lazy(() =>
 const AccountPanel = lazy(() =>
   import('./components/AccountPanel').then((mod) => ({ default: mod.AccountPanel })),
 )
+const NearbyPanel = lazy(() =>
+  import('./components/nearby/NearbyPanel').then((mod) => ({ default: mod.NearbyPanel })),
+)
+
+export type MainView =
+  | 'vault'
+  | 'notes'
+  | 'documents'
+  | 'reminders'
+  | 'trash'
+  | 'favorites'
+  | 'nearby'
  
 type AppProps = {
   onReturnToLanding?: () => void
@@ -114,9 +128,8 @@ export default function App({ onReturnToLanding = () => window.location.assign('
     : null
   const [sharedPhoto, setSharedPhoto] = useState<File | null>(null)
   const [sharedPhotoToken, setSharedPhotoToken] = useState(0)
-  const [mainView, setMainView] = useState<
-    'vault' | 'notes' | 'documents' | 'reminders' | 'trash' | 'favorites'
-  >('vault')
+  const [highlightedBranchId, setHighlightedBranchId] = useState<string | null>(null)
+  const [mainView, setMainView] = useState<MainView>('vault')
   // Track whether documents have been loaded for the current session
   const docsLoadedRef = useRef(false)
  
@@ -292,14 +305,23 @@ export default function App({ onReturnToLanding = () => window.location.assign('
   // (it's a distinct top-level view, not part of the vault's history stack).
   // ---------------------------------------------------------------------------
   const [dismissedShare, setDismissedShare] = useState(false)
+  const [nativeShareToken, setNativeShareToken] = useState<string | null>(null)
+  const handleSharedAppLink = useCallback((token: string, path: string) => {
+    window.history.replaceState(window.history.state, '', path)
+    setNativeShareToken(token)
+    setDismissedShare(false)
+  }, [])
+  useSharedAppLinks(handleSharedAppLink)
   const shareToken = useMemo(() => {
     if (dismissedShare) return null
-    const match = window.location.pathname.match(/\/s\/([A-Za-z0-9]+)\/?$/)
+    if (nativeShareToken) return nativeShareToken
+    const match = window.location.pathname.match(/\/s\/([A-Za-z0-9_-]+)\/?$/)
     return match ? match[1] : null
-  }, [dismissedShare])
+  }, [dismissedShare, nativeShareToken])
  
   const leaveShareView = useCallback(() => {
     setDismissedShare(true)
+    setNativeShareToken(null)
     window.history.replaceState(
       null,
       '',
@@ -353,13 +375,12 @@ export default function App({ onReturnToLanding = () => window.location.assign('
   const overlayOpenRef = useRef(false)
   overlayOpenRef.current = isAnyOverlayOpen
   const overlayDismissPendingRef = useRef(false)
+  const noteCloseHandlerRef = useRef<(() => Promise<boolean>) | null>(null)
 
   // Stack of the base (non-overlay) sections we've navigated into. The top entry
   // is the section currently visible underneath any open overlay. Only grows when
   // the user actually switches main section.
-  const sectionStackRef = useRef<
-    ('vault' | 'notes' | 'documents' | 'reminders' | 'trash' | 'favorites')[]
-  >(['vault'])
+  const sectionStackRef = useRef<MainView[]>(['vault'])
 
   // Closes the single topmost open overlay in priority order.
   const closeTopmostOverlay = useCallback((): boolean => {
@@ -395,12 +416,17 @@ export default function App({ onReturnToLanding = () => window.location.assign('
     }
     if (o.openItemId) {
       setOpenItemId(null)
+      setHighlightedBranchId(null)
       return true
     }
     return false
   }, [])
 
-  const handleDismissOverlay = useCallback(() => {
+  const handleDismissOverlay = useCallback(async () => {
+    if (activeOverlaysRef.current.openNoteId && noteCloseHandlerRef.current) {
+      const mayClose = await noteCloseHandlerRef.current()
+      if (!mayClose) return
+    }
     if (window.history.state?.vaultOverlay) {
       if (overlayDismissPendingRef.current) return
       overlayDismissPendingRef.current = true
@@ -417,9 +443,10 @@ export default function App({ onReturnToLanding = () => window.location.assign('
   }, [])
 
   const handleOpenItem = useCallback(
-    (id: string) => {
+    (id: string, branchId?: string | null) => {
       pushOverlay()
       setOpenItemId(id)
+      setHighlightedBranchId(branchId ?? null)
       setOpenNoteId(null)
       setOpenDocId(null)
     },
@@ -480,7 +507,7 @@ export default function App({ onReturnToLanding = () => window.location.assign('
 
   // Switch the base section and record a history entry so Back can return to it.
   const goToSection = useCallback(
-    (next: 'vault' | 'notes' | 'documents' | 'reminders' | 'trash' | 'favorites') => {
+    (next: MainView) => {
       const top = sectionStackRef.current[sectionStackRef.current.length - 1]
       if (top === next) {
         return
@@ -542,7 +569,7 @@ export default function App({ onReturnToLanding = () => window.location.assign('
     if (mainView === 'notes') return 'note'
     if (mainView === 'documents') return 'document'
     if (mainView === 'reminders') return 'reminder'
-    if (mainView === 'favorites') return 'choose'
+    if (mainView === 'favorites' || mainView === 'nearby') return 'choose'
     if (vault.selectedCategoryId) return 'item'
     return 'choose'
   }, [mainView, vault.selectedCategoryId])
@@ -721,8 +748,9 @@ export default function App({ onReturnToLanding = () => window.location.assign('
   // label, then save a new item in the recipient's vault. For a shared NOTE, copy the
   // snapshot (title/body/checklist) into a NEW note owned by the recipient. Never
   // touches the owner's private rows.
+  const addingSharedRef = useRef(false)
   const handleAddSharedToVault = useCallback(
-    async (shared: SharedSnapshot): Promise<boolean> => {
+    async (shared: SharedSnapshot): Promise<AddSharedResult> => {
       if (!vault.session) {
         setDismissedShare(true)
         window.history.replaceState(
@@ -730,42 +758,76 @@ export default function App({ onReturnToLanding = () => window.location.assign('
           '',
           window.location.pathname.replace(/\/s\/.*$/, '') || '/',
         )
-        return false
+        return { status: 'failed' }
       }
-      if (shared.kind === 'note') {
-        const ok = await vault.importNote({
-          title: shared.title,
-          body: shared.notes ?? '',
-          checklist: shared.checklist,
+      if (addingSharedRef.current) {
+        return { status: 'failed' }
+      }
+      addingSharedRef.current = true
+      try {
+        if (shared.kind === 'note') {
+          const ok = await vault.importNote({
+            title: shared.title,
+            body: shared.notes ?? '',
+            checklist: shared.checklist,
+          })
+          if (ok) {
+            setMainView('notes')
+            return { status: 'added' }
+          }
+          return { status: 'failed' }
+        }
+        let category = vault.categories.find(
+          (c) => c.name.toLowerCase() === shared.category_name.toLowerCase(),
+        )
+        if (!category) {
+          category =
+            vault.categories.find((c) => c.is_default) ??
+            vault.categories.find((c) => c.field_schema && c.field_schema.length > 0) ??
+            vault.categories[0]
+        }
+        if (!category || !vault.addItem) return { status: 'failed' }
+
+        const values: Record<string, string> = { title: shared.title, notes: shared.notes ?? '' }
+        const schema = category.field_schema ?? []
+        for (const field of shared.fields) {
+          const def = schema.find((d) => d.label.toLowerCase() === field.label.toLowerCase())
+          if (def && def.key !== 'title' && def.key !== 'notes') {
+            values[def.key] = field.value.value
+          }
+        }
+
+        // Reuse the centralized category-aware duplicate check before creating any item.
+        const duplicates = findItemDuplicates(vault.items, vault.categories, {
+          categoryId: category.id,
+          values,
         })
-        if (ok) {
-          setMainView('notes')
+        if (duplicates.length > 0) {
+          return { status: 'duplicate', match: duplicates[0] }
         }
-        return ok
+
+        await vault.addItem({ categoryId: category.id, values })
+        setMainView('vault')
+        vault.setSelectedCategoryId(category.id)
+        return { status: 'added' }
+      } finally {
+        addingSharedRef.current = false
       }
-      let category = vault.categories.find(
-        (c) => c.name.toLowerCase() === shared.category_name.toLowerCase(),
+    },
+    [vault],
+  )
+
+  const handleViewExistingSharedItem = useCallback(
+    (itemId: string, categoryId: string) => {
+      setDismissedShare(true)
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname.replace(/\/s\/.*$/, '') || '/',
       )
-      if (!category) {
-        category =
-          vault.categories.find((c) => c.is_default) ??
-          vault.categories.find((c) => c.field_schema && c.field_schema.length > 0) ??
-          vault.categories[0]
-      }
-      if (!category || !vault.addItem) return false
- 
-      const values: Record<string, string> = { title: shared.title, notes: shared.notes ?? '' }
-      const schema = category.field_schema ?? []
-      for (const field of shared.fields) {
-        const def = schema.find((d) => d.label.toLowerCase() === field.label.toLowerCase())
-        if (def && def.key !== 'title' && def.key !== 'notes') {
-          values[def.key] = field.value.value
-        }
-      }
-      await vault.addItem({ categoryId: category.id, values })
       setMainView('vault')
-      vault.setSelectedCategoryId(category.id)
-      return true
+      vault.setSelectedCategoryId(categoryId)
+      setOpenItemId(itemId)
     },
     [vault],
   )
@@ -775,7 +837,18 @@ export default function App({ onReturnToLanding = () => window.location.assign('
       // 1. If an overlay was open or an overlay dismiss was triggered,
       // close only the topmost overlay.
       if (overlayDismissPendingRef.current || overlayOpenRef.current) {
+        const alreadyConfirmed = overlayDismissPendingRef.current
         overlayDismissPendingRef.current = false
+        if (!alreadyConfirmed && activeOverlaysRef.current.openNoteId && noteCloseHandlerRef.current) {
+          void noteCloseHandlerRef.current().then((mayClose) => {
+            if (mayClose) {
+              closeTopmostOverlay()
+            } else {
+              window.history.pushState({ vaultOverlay: true }, '')
+            }
+          })
+          return
+        }
         closeTopmostOverlay()
         return
       }
@@ -815,7 +888,7 @@ export default function App({ onReturnToLanding = () => window.location.assign('
 
           // Priority 2: Dismiss topmost overlay
           if (overlayOpenRef.current) {
-            handleDismissOverlay()
+            void handleDismissOverlay()
             return
           }
 
@@ -915,7 +988,9 @@ export default function App({ onReturnToLanding = () => window.location.assign('
             ? 'Recently Deleted'
             : mainView === 'favorites'
               ? 'Favorites'
-              : activeCategory?.name ?? 'All items'
+              : mainView === 'nearby'
+                ? 'Nearby'
+                : activeCategory?.name ?? 'All items'
     const overlayTitle = accountPanelOpen
       ? 'Account'
       : editingCategory
@@ -961,6 +1036,7 @@ export default function App({ onReturnToLanding = () => window.location.assign('
         token={shareToken}
         signedIn={!!vault.session}
         onAddToVault={handleAddSharedToVault}
+        onViewExisting={handleViewExistingSharedItem}
         onBack={leaveShareView}
       />
     )
@@ -1021,7 +1097,7 @@ export default function App({ onReturnToLanding = () => window.location.assign('
       ? vault.selectedCategoryId
         ? 'category'
         : 'everything'
-      : mainView === 'reminders'
+      : mainView === 'reminders' || mainView === 'nearby'
         ? 'everything'
         : mainView
   const searchScopeLabel = activeCategory?.name
@@ -1277,6 +1353,16 @@ export default function App({ onReturnToLanding = () => window.location.assign('
               onToggleFavorite={handleToggleNoteFavorite}
             />
           </Suspense>
+        ) : mainView === 'nearby' ? (
+          <Suspense fallback={<VaultSkeleton className="mt-10" aria-label="Loading nearby vault" />}>
+            <NearbyPanel
+              items={vault.items}
+              categories={vault.categories}
+              onOpenItem={(itemId, branchId) => handleOpenItem(itemId, branchId)}
+              onRefreshItems={vault.refreshVault}
+              onItemUpdated={vault.updateItemInState}
+            />
+          </Suspense>
         ) : (
           <Suspense fallback={<VaultSkeleton className="mt-10" aria-label="Loading documents" />}>
             <DocumentsPanel
@@ -1307,6 +1393,8 @@ export default function App({ onReturnToLanding = () => window.location.assign('
         onSelectReminders={() => goToSection('reminders')}
         favoritesActive={mainView === 'favorites'}
         onSelectFavorites={() => goToSection('favorites')}
+        nearbyActive={mainView === 'nearby'}
+        onSelectNearby={() => goToSection('nearby')}
       />
  
       {mainView !== 'trash' ? (
@@ -1380,11 +1468,13 @@ export default function App({ onReturnToLanding = () => window.location.assign('
           item={openItem}
           categories={vault.categories}
           category={vault.categories.find((category) => category.id === openItem?.category_id)}
+          highlightedBranchId={highlightedBranchId}
           onClose={handleDismissOverlay}
           onToggle={(item) => void vault.toggleItem(item)}
           onToggleFavorite={handleToggleFavorite}
           onDelete={handleDeleteItemById}
-          onUpdate={(itemId, input) => void vault.updateItem(itemId, input)}
+          onUpdate={async (itemId, input) => (await vault.updateItem(itemId, input)) === true}
+          onItemResolved={vault.updateItemInState}
         />
  
         <CategoryEditor
@@ -1399,18 +1489,10 @@ export default function App({ onReturnToLanding = () => window.location.assign('
         <NoteDetailOverlay
           note={openNote}
           onClose={handleDismissOverlay}
-          onDelete={async () => {
-            if (openNote) {
-              const ok = await handleDeleteNote(openNote.id)
-              if (ok) {
-                handleDismissOverlay()
-              }
-            }
-          }}
-          onUpdate={async (patch) => {
-            if (openNote) {
-              await vault.updateNote(openNote.id, patch)
-            }
+          onDelete={() => (openNote ? handleDeleteNote(openNote.id) : Promise.resolve(false))}
+          onUpdate={async (patch) => openNote ? (await vault.updateNote(openNote.id, patch)) === true : false}
+          registerCloseHandler={(handler) => {
+            noteCloseHandlerRef.current = handler
           }}
           reminders={vault.reminders}
           dailyCompletions={vault.dailyCompletions}

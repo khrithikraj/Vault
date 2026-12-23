@@ -18,6 +18,7 @@ import {
   cancelNativeAlarmById,
   reconcileNativeAlarms,
 } from '../native/alarmBridge'
+import { COORDS_KEY } from '../lib/geo'
 
 // The remote `reminders` table may predate migration 20260916000008 (adds the
 // day_of_week column). Writing `day_of_week` to a schema that lacks it fails every
@@ -314,6 +315,18 @@ export function useVault() {
     }
   }
 
+  const refreshVault = async () => {
+    if (session?.user?.id) {
+      await loadVault(session.user.id)
+    }
+  }
+
+  const updateItemInState = (updatedItem: VaultItem) => {
+    setItems((current) =>
+      current.map((item) => (item.id === updatedItem.id ? updatedItem : item)),
+    )
+  }
+
   const ensureDefaultCategories = async (userId: string) => {
     const { data: existingCategories, error: existingError } = await supabase
       .from('categories')
@@ -592,9 +605,19 @@ export function useVault() {
       return
     }
 
-    const metadata = Object.fromEntries(
-      Object.entries(rest).filter(([, value]) => value?.trim()),
-    )
+    const metadata: Record<string, unknown> = {}
+    for (const [key, val] of Object.entries(rest)) {
+      if (!val?.trim()) continue
+      if (key === COORDS_KEY) {
+        try {
+          metadata[key] = typeof val === 'string' ? JSON.parse(val) : val
+        } catch {
+          metadata[key] = val
+        }
+      } else {
+        metadata[key] = val
+      }
+    }
 
     let imageUrl: string | null = null
     if (input.imageFile) {
@@ -639,9 +662,9 @@ export function useVault() {
       imageFile?: File | null
       removeImage?: boolean
     },
-  ) => {
+  ): Promise<boolean> => {
     if (!session?.user?.id) {
-      return
+      return false
     }
 
     let imageUrl: string | null | undefined = undefined
@@ -652,7 +675,7 @@ export function useVault() {
         imageUrl = await uploadItemImage(session.user.id, input.imageFile)
       } catch (error) {
         setMessage(`Couldn't upload photo: ${getErrorMessage(error)}`)
-        return
+        return false
       }
     }
 
@@ -665,20 +688,26 @@ export function useVault() {
     if (input.is_favorite !== undefined) patch.is_favorite = input.is_favorite
     if (imageUrl !== undefined) patch.image_url = imageUrl
 
-    const { data, error } = await supabase
-      .from('items')
-      .update(patch)
-      .eq('id', itemId)
-      .select('*')
-      .single()
+    try {
+      const { data, error } = await supabase
+        .from('items')
+        .update(patch)
+        .eq('id', itemId)
+        .select('*')
+        .single()
 
-    if (error) {
-      setMessage(error.message)
-      return
+      if (error || !data) {
+        setMessage(error?.message ?? 'The item update was not confirmed. Please retry.')
+        return false
+      }
+
+      const updated = data as VaultItem
+      setItems((current) => current.map((entry) => (entry.id === updated.id ? updated : entry)))
+      return true
+    } catch (error) {
+      setMessage(`Couldn't save the item: ${getErrorMessage(error)}`)
+      return false
     }
-
-    const updated = data as VaultItem
-    setItems((current) => current.map((entry) => (entry.id === updated.id ? updated : entry)))
   }
 
   const toggleItem = async (item: VaultItem) => {
@@ -794,21 +823,27 @@ export function useVault() {
   const updateNote = async (
     noteId: string,
     patch: Partial<Pick<Note, 'title' | 'body' | 'checklist' | 'is_favorite'>>,
-  ) => {
-    const { data, error } = await supabase
-      .from('notes')
-      .update(patch)
-      .eq('id', noteId)
-      .select('*')
-      .single()
+  ): Promise<boolean> => {
+    try {
+      const { data, error } = await supabase
+        .from('notes')
+        .update(patch)
+        .eq('id', noteId)
+        .select('*')
+        .single()
 
-    if (error) {
-      setMessage(describeSupabaseError(error))
-      return
+      if (error || !data) {
+        setMessage(describeSupabaseError(error ?? { message: 'The note update was not confirmed. Please retry.' }))
+        return false
+      }
+
+      const updated = data as Note
+      setNotes((current) => current.map((note) => (note.id === updated.id ? updated : note)))
+      return true
+    } catch (error) {
+      setMessage(describeSupabaseError({ message: getErrorMessage(error) }))
+      return false
     }
-
-    const updated = data as Note
-    setNotes((current) => current.map((note) => (note.id === updated.id ? updated : note)))
   }
 
   const upsertReminder = async (input: {
@@ -1149,5 +1184,7 @@ export function useVault() {
     restoreNote,
     purgeNote,
     importNote,
+    refreshVault,
+    updateItemInState,
   }
 }

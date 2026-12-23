@@ -13,13 +13,20 @@ import {
 } from 'lucide-react'
 import { Atmosphere } from './Atmosphere'
 import { CategoryIcon } from '../lib/icons'
-import { fetchSharedItem } from '../lib/share'
+import { buildShareUrl, fetchSharedItem } from '../lib/share'
 import type { SharedItem, SharedNote, SharedSnapshot } from '../lib/share'
+import type { DuplicateMatch } from '../lib/duplicates'
+
+export type AddSharedResult =
+  | { status: 'added' }
+  | { status: 'duplicate'; match: DuplicateMatch }
+  | { status: 'failed' }
 
 type SharedItemViewProps = {
   token: string
   signedIn: boolean
-  onAddToVault: (shared: SharedSnapshot) => Promise<boolean>
+  onAddToVault: (shared: SharedSnapshot) => Promise<boolean | AddSharedResult>
+  onViewExisting?: (itemId: string, categoryId: string) => void
   onBack: () => void
 }
 
@@ -93,12 +100,14 @@ function Checklist({ checklist }: { checklist: SharedNote['checklist'] }) {
   )
 }
 
-export function SharedItemView({ token, signedIn, onAddToVault, onBack }: SharedItemViewProps) {
+export function SharedItemView({ token, signedIn, onAddToVault, onViewExisting, onBack }: SharedItemViewProps) {
   const [item, setItem] = useState<SharedSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(false)
   const [added, setAdded] = useState(false)
+  const [duplicateMatch, setDuplicateMatch] = useState<DuplicateMatch | null>(null)
   const [copied, setCopied] = useState(false)
+  const [copyError, setCopyError] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -117,24 +126,32 @@ export function SharedItemView({ token, signedIn, onAddToVault, onBack }: Shared
   }, [token])
 
   const handleAdd = useCallback(async () => {
-    if (!item || added || adding) return
+    if (!item || added || adding || duplicateMatch) return
     setAdding(true)
     try {
-      const ok = await onAddToVault(item)
-      if (ok) setAdded(true)
+      const result = await onAddToVault(item)
+      if (result === true || (typeof result === 'object' && result.status === 'added')) {
+        setAdded(true)
+      } else if (typeof result === 'object' && result.status === 'duplicate') {
+        setDuplicateMatch(result.match)
+      }
     } finally {
       setAdding(false)
     }
-  }, [item, added, adding, onAddToVault])
+  }, [item, added, adding, duplicateMatch, onAddToVault])
 
-  const handleCopy = useCallback(() => {
+  const handleCopy = useCallback(async () => {
     if (!item) return
-    const url = `${window.location.origin}${window.location.pathname}`
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(url).then(() => {
-        setCopied(true)
-        setTimeout(() => setCopied(false), 1600)
-      })
+    setCopyError('')
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard access is unavailable in this browser.')
+      }
+      await navigator.clipboard.writeText(buildShareUrl(item.token))
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1600)
+    } catch (copyFailure) {
+      setCopyError(copyFailure instanceof Error ? copyFailure.message : 'Could not copy the share link.')
     }
   }, [item])
 
@@ -234,31 +251,72 @@ export function SharedItemView({ token, signedIn, onAddToVault, onBack }: Shared
                 </>
               )}
 
-              <div className="mt-6 flex flex-col gap-2 sm:flex-row">
-                <button
-                  type="button"
-                  onClick={() => void handleAdd()}
-                  disabled={added || adding}
-                  className="vault-btn-solid vault-action flex flex-1 items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-xs disabled:opacity-50"
+              {duplicateMatch ? (
+                <div
+                  className="mt-6 rounded border border-amber-500/40 bg-amber-500/10 p-4"
+                  role="alert"
+                  data-testid="shared-duplicate-warning"
                 >
-                  {added ? (
-                    <><Check size={13} /> Added to your vault</>
-                  ) : adding ? (
-                    <><Loader2 size={13} className="animate-spin" /> Adding…</>
-                  ) : signedIn ? (
-                    <><Plus size={13} /> Add to My Vault</>
-                  ) : (
-                    <><Plus size={13} /> Sign in to add this</>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="vault-action flex items-center justify-center gap-1.5 rounded-full border border-ink/30 px-4 py-2.5 text-xs text-ink-soft hover:text-ink"
-                >
-                  {copied ? <><Check size={13} /> Copied</> : <><Copy size={13} /> Copy link</>}
-                </button>
-              </div>
+                  <h2 className="text-sm font-semibold text-ink">Already in your Vault</h2>
+                  <p className="vault-body-secondary mt-1 text-ink-soft">
+                    <strong className="text-ink">{duplicateMatch.item.title}</strong> is already saved in{' '}
+                    <strong className="text-ink">{duplicateMatch.category.name}</strong>.
+                    {duplicateMatch.matchedFields.length > 0
+                      ? ` Matched: ${duplicateMatch.matchedFields.join(', ')}.`
+                      : ''}
+                  </p>
+                  {duplicateMatch.item.created_at ? (
+                    <p className="vault-meta mt-1 text-ink-soft/80">
+                      Saved on {new Date(duplicateMatch.item.created_at).toLocaleDateString()}
+                    </p>
+                  ) : null}
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                    {onViewExisting ? (
+                      <button
+                        type="button"
+                        onClick={() => onViewExisting(duplicateMatch.item.id, duplicateMatch.category.id)}
+                        className="vault-btn-solid vault-action flex-1 rounded-full px-4 py-2 text-xs"
+                      >
+                        View existing item
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={onBack}
+                      className="vault-action rounded-full border border-ink/30 px-4 py-2 text-xs text-ink-soft hover:text-ink"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-6 flex flex-col gap-2 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={() => void handleAdd()}
+                    disabled={added || adding}
+                    className="vault-btn-solid vault-action flex flex-1 items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-xs disabled:opacity-50"
+                  >
+                    {added ? (
+                      <><Check size={13} /> Added to your vault</>
+                    ) : adding ? (
+                      <><Loader2 size={13} className="animate-spin" /> Adding…</>
+                    ) : signedIn ? (
+                      <><Plus size={13} /> Add to My Vault</>
+                    ) : (
+                      <><Plus size={13} /> Sign in to add this</>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopy}
+                    className="vault-action flex items-center justify-center gap-1.5 rounded-full border border-ink/30 px-4 py-2.5 text-xs text-ink-soft hover:text-ink"
+                  >
+                    {copied ? <><Check size={13} /> Copied</> : <><Copy size={13} /> Copy link</>}
+                  </button>
+                  {copyError ? <p className="mt-1 text-xs text-red-400" role="alert">{copyError}</p> : null}
+                </div>
+              )}
 
               {!signedIn && !added ? (
                 <p className="vault-meta mt-3 flex items-start gap-1.5 text-ink-soft">

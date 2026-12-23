@@ -4,10 +4,70 @@ import { defaultCategorySeeds } from '../lib/defaults'
 import { normalizeCategory } from '../lib/fields'
 import { browserTimezone, isValidFireOnDate, localDateInTimezone, resolveNextFireAt, type ReminderRecurrence } from '../lib/reminders'
 import { sortTrashedByDeletedAt } from '../lib/trash'
+import { COORDS_KEY } from '../lib/geo'
 import type { Category, ChecklistItem, ChecklistReminder, DailyChecklistCompletion, FieldDefinition, Note, VaultItem, Weekday } from '../types/app'
 import type { AuthPresentationState } from '../types/auth'
 
 const DEV_USER_ID = 'dev-preview-user'
+const E2E_NEARBY_ITEMS_KEY = 'vault:e2e:nearby-items'
+
+type E2ENearbyItem = Omit<VaultItem, 'category_id'> & { categoryName: string }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+}
+
+function isE2ENearbyItem(value: unknown): value is E2ENearbyItem {
+  if (!isRecord(value)) return false
+  return (
+    typeof value.id === 'string' &&
+    typeof value.user_id === 'string' &&
+    typeof value.categoryName === 'string' &&
+    typeof value.title === 'string' &&
+    (typeof value.notes === 'string' || value.notes === null) &&
+    (typeof value.image_url === 'string' || value.image_url === null) &&
+    (typeof value.source_url === 'string' || value.source_url === null) &&
+    isStringArray(value.tags) &&
+    (value.status === 'saved' || value.status === 'done') &&
+    isRecord(value.metadata) &&
+    typeof value.is_favorite === 'boolean' &&
+    typeof value.created_at === 'string' &&
+    typeof value.updated_at === 'string' &&
+    (typeof value.deleted_at === 'string' || value.deleted_at === null)
+  )
+}
+
+function loadE2ENearbyItems(categories: Category[]): VaultItem[] {
+  if (import.meta.env.MODE !== 'test-unconfigured' || typeof window === 'undefined') return []
+  const serialized = window.localStorage.getItem(E2E_NEARBY_ITEMS_KEY)
+  if (serialized === null) return []
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(serialized)
+  } catch {
+    throw new Error('Invalid Nearby E2E fixture JSON in local storage.')
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error('Nearby E2E fixture data does not match the expected item shape.')
+  }
+  const fixtures = parsed.map((entry) => {
+    if (!isE2ENearbyItem(entry)) {
+      throw new Error('Nearby E2E fixture data does not match the expected item shape.')
+    }
+    return entry
+  })
+
+  return fixtures.map((fixture) => {
+    const category = categories.find((candidate) => candidate.name === fixture.categoryName)
+    if (!category) throw new Error(`Unknown Nearby E2E fixture category: ${fixture.categoryName}`)
+    return { ...fixture, category_id: category.id }
+  })
+}
 
 function makeId() {
   return crypto.randomUUID()
@@ -38,7 +98,7 @@ export function useMockVault() {
     { user: { id: DEV_USER_ID, email: 'preview@raj.local', user_metadata: {} } } as unknown as Session,
   )
   const [categories, setCategories] = useState<Category[]>(seedCategories)
-  const [items, setItems] = useState<VaultItem[]>([])
+  const [items, setItems] = useState<VaultItem[]>(() => loadE2ENearbyItems(categories))
   const [notes, setNotes] = useState<Note[]>([])
   const [trashedItems, setTrashedItems] = useState<VaultItem[]>([])
   const [trashedNotes, setTrashedNotes] = useState<Note[]>([])
@@ -142,9 +202,19 @@ export function useMockVault() {
     if (!title?.trim()) {
       return
     }
-    const metadata = Object.fromEntries(
-      Object.entries(rest).filter(([, value]) => value?.trim()),
-    )
+    const metadata: Record<string, unknown> = {}
+    for (const [key, val] of Object.entries(rest)) {
+      if (!val?.trim()) continue
+      if (key === COORDS_KEY) {
+        try {
+          metadata[key] = typeof val === 'string' ? JSON.parse(val) : val
+        } catch {
+          metadata[key] = val
+        }
+      } else {
+        metadata[key] = val
+      }
+    }
     // No real backend in dev-preview — an object URL stands in for a hosted image.
     const imageUrl = input.imageFile ? URL.createObjectURL(input.imageFile) : null
     const item: VaultItem = {
@@ -178,7 +248,8 @@ export function useMockVault() {
       imageFile?: File | null
       removeImage?: boolean
     },
-  ) => {
+  ): Promise<boolean> => {
+    if (!items.some((item) => item.id === itemId)) return false
     setItems((current) =>
       current.map((item) => {
         if (item.id !== itemId) return item
@@ -203,6 +274,7 @@ export function useMockVault() {
         }
       }),
     )
+    return true
   }
 
   const toggleItem = async (item: VaultItem) => {
@@ -261,7 +333,8 @@ export function useMockVault() {
   const updateNote = async (
     noteId: string,
     patch: Partial<Pick<Note, 'title' | 'body' | 'checklist' | 'is_favorite'>>,
-  ) => {
+  ): Promise<boolean> => {
+    if (!notes.some((note) => note.id === noteId)) return false
     setNotes((current) =>
       current.map((note) =>
         note.id === noteId
@@ -269,6 +342,7 @@ export function useMockVault() {
           : note,
       ),
     )
+    return true
   }
 
   const upsertReminder = async (input: {
@@ -398,6 +472,14 @@ export function useMockVault() {
     return true
   }
 
+  const refreshVault = async () => {}
+
+  const updateItemInState = (updatedItem: VaultItem) => {
+    setItems((current) =>
+      current.map((item) => (item.id === updatedItem.id ? updatedItem : item)),
+    )
+  }
+
   return {
     session,
     checkingSession: false,
@@ -464,5 +546,7 @@ export function useMockVault() {
     removeReminder,
     toggleDailyCompletion,
     toggleReminderFavorite,
+    refreshVault,
+    updateItemInState,
   }
 }

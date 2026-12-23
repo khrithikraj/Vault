@@ -80,7 +80,7 @@ export function ItemIdentitySection({
           {rating != null ? (
             <div className="flex shrink-0 items-center">
               <span className="vault-chip vault-data inline-flex shrink-0 items-center gap-1 rounded-sm px-2 py-0.5 text-ink">
-                <StarRating value={Math.round(rating)} size={11} /> {rating}
+                <StarRating value={rating} size={11} />
               </span>
             </div>
           ) : null}

@@ -1,0 +1,121 @@
+﻿=== git status ===
+## main...origin/main
+ M README.md
+ M android/.gitignore
+ M android/app/build.gradle
+ M android/app/capacitor.build.gradle
+ M android/app/src/main/AndroidManifest.xml
+ M android/app/src/main/java/com/khrithikraj/vault/MainActivity.java
+ M android/build.gradle
+ M android/capacitor.settings.gradle
+ M package-lock.json
+ M package.json
+ M playwright.config.ts
+ M src/App.tsx
+ M src/components/CaptureFab.tsx
+ M src/components/ItemDetailOverlay.tsx
+ M src/components/NoteDetailOverlay.tsx
+ M src/components/NoteEditor.tsx
+ M src/components/ShareStatusPanel.tsx
+ M src/components/SharedItemView.tsx
+ M src/components/home/ArchiveObject.tsx
+ M src/components/home/FloatingNav.tsx
+ M src/components/item-detail/FoodSpotBranches.tsx
+ M src/components/item-detail/ItemIdentitySection.tsx
+ M src/components/ui/SortMenu.tsx
+ M src/components/ui/StarRating.tsx
+ M src/hooks/useMockVault.ts
+ M src/hooks/useVault.ts
+ M src/lib/branches.ts
+ M src/lib/ratings.ts
+ M src/lib/share.ts
+ M src/types/app.ts
+ M src/vite-env.d.ts
+ M tests/e2e/reminders.spec.ts
+ M tests/unit/branches.test.ts
+ M vite.config.ts
+ M vitest.config.ts
+?? Rajs-Vault-debug-backup.apk
+?? Rajs-Vault-release-validation-20261113.apk
+?? Rajs-Vault.apk
+?? android/app/src/main/java/com/khrithikraj/vault/VaultLocationSettingsPlugin.java
+?? docs/reports/
+?? src/components/item-detail/LocationResolutionControl.tsx
+?? src/components/item-detail/ManualCoordinateEditor.tsx
+?? src/components/nearby/
+?? src/hooks/useLocationBackfill.ts
+?? src/hooks/useNearbyLocation.ts
+?? src/lib/categoryCapabilities.ts
+?? src/lib/clipboard.ts
+?? src/lib/geo.ts
+?? src/lib/geocoding/
+?? src/lib/mapUrlParser.ts
+?? src/lib/nearbyQuery.ts
+?? src/lib/shortUrlResolver.ts
+?? src/native/locationBridge.ts
+?? tests/e2e/nearby.spec.ts
+?? tests/e2e/ratingVisual.spec.ts
+?? tests/unit/androidLocationSettingsContract.test.ts
+?? tests/unit/categoryCapabilities.test.ts
+?? tests/unit/foodSpotBranchesPersistence.test.tsx
+?? tests/unit/geo.test.ts
+?? tests/unit/geocodingValidation.test.ts
+?? tests/unit/itemDetailReview.test.tsx
+?? tests/unit/itemEditMetadata.test.ts
+?? tests/unit/locationBackfill.test.ts
+?? tests/unit/locationBridge.test.ts
+?? tests/unit/locationPilot.test.ts
+?? tests/unit/locationResolutionControl.test.tsx
+?? tests/unit/locationResolverOCC.test.ts
+?? tests/unit/manualCoordinateEditor.test.tsx
+?? tests/unit/manualCoordinates.test.ts
+?? tests/unit/mapUrlParser.test.ts
+?? tests/unit/nearbyIntegration.test.ts
+?? tests/unit/nearbyPanel.test.tsx
+?? tests/unit/nearbyQuery.test.ts
+?? tests/unit/noteEditorPersistence.test.tsx
+?? tests/unit/ratings.test.ts
+?? tests/unit/setup.ts
+?? tests/unit/shareStatusPanel.test.tsx
+?? tests/unit/shareUrl.test.ts
+?? tests/unit/sharingFlows.test.tsx
+?? tests/unit/shortUrlResolver.test.ts
+?? tests/unit/starRating.test.tsx
+=== unstaged diff stat ===
+ README.md                                          |    4 +-
+ android/.gitignore                                 |    5 +
+ android/app/build.gradle                           |   38 +-
+ android/app/capacitor.build.gradle                 |    1 +
+ android/app/src/main/AndroidManifest.xml           |    2 +
+ .../java/com/khrithikraj/vault/MainActivity.java   |    1 +
+ android/build.gradle                               |    4 +
+ android/capacitor.settings.gradle                  |    3 +
+ package-lock.json                                  | 1001 ++++++++++++++++----
+ package.json                                       |   12 +-
+ playwright.config.ts                               |    2 +
+ src/App.tsx                                        |   87 +-
+ src/components/CaptureFab.tsx                      |  292 +++++-
+ src/components/ItemDetailOverlay.tsx               |  402 +++++---
+ src/components/NoteDetailOverlay.tsx               |   21 +-
+ src/components/NoteEditor.tsx                      |  263 ++++-
+ src/components/ShareStatusPanel.tsx                |   74 +-
+ src/components/SharedItemView.tsx                  |   22 +-
+ src/components/home/ArchiveObject.tsx              |    2 +-
+ src/components/home/FloatingNav.tsx                |   26 +-
+ src/components/item-detail/FoodSpotBranches.tsx    |  118 ++-
+ src/components/item-detail/ItemIdentitySection.tsx |    2 +-
+ src/components/ui/SortMenu.tsx                     |   20 +-
+ src/components/ui/StarRating.tsx                   |   64 +-
+ src/hooks/useMockVault.ts                          |   35 +-
+ src/hooks/useVault.ts                              |   99 +-
+ src/lib/branches.ts                                |   75 +-
+ src/lib/ratings.ts                                 |  142 ++-
+ src/lib/share.ts                                   |   26 +-
+ src/types/app.ts                                   |   32 +
+ src/vite-env.d.ts                                  |    4 +
+ tests/e2e/reminders.spec.ts                        |    4 +-
+ tests/unit/branches.test.ts                        |  120 ++-
+ vite.config.ts                                     |   29 +-
+ vitest.config.ts                                   |    3 +-
+ 35 files changed, 2508 insertions(+), 527 deletions(-)
+=== staged diff stat ===

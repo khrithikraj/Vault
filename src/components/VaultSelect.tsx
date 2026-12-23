@@ -72,6 +72,7 @@ export function VaultSelect<T extends string = string>({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const activeIndexRef = useRef(0)
   const listboxId = useId()
 
   const current = options.find((option) => option.value === value)
@@ -97,6 +98,7 @@ export function VaultSelect<T extends string = string>({
 
   const openMenu = useCallback((index = selectedIndex) => {
     measure()
+    activeIndexRef.current = index
     setActiveIndex(index)
     setOpen(true)
   }, [measure, selectedIndex])
@@ -128,18 +130,23 @@ export function VaultSelect<T extends string = string>({
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
         e.preventDefault()
         e.stopPropagation()
-        setActiveIndex((currentIndex) => {
-          if (e.key === 'Home') return 0
-          if (e.key === 'End') return options.length - 1
-          const offset = e.key === 'ArrowDown' ? 1 : -1
-          return (currentIndex + offset + options.length) % options.length
-        })
+        const currentIndex = activeIndexRef.current
+        const nextIndex = e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+            ? options.length - 1
+            : (currentIndex + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length
+        activeIndexRef.current = nextIndex
+        setActiveIndex(nextIndex)
+        optionRefs.current[nextIndex]?.focus()
         return
       }
       if ((e.key === 'Enter' || e.key === ' ') && document.activeElement !== triggerRef.current) {
         e.preventDefault()
         e.stopPropagation()
-        const option = options[activeIndex]
+        const focusedIndex = optionRefs.current.findIndex((option) => option === document.activeElement)
+        const selectedIndex = focusedIndex >= 0 ? focusedIndex : activeIndexRef.current
+        const option = options[selectedIndex]
         if (option) {
           onSelect(option.value)
           closeMenu(true)

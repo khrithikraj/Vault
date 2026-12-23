@@ -38,11 +38,43 @@ export type VaultItem = {
   deleted_at: string | null
 }
 
+export type CoordinateProvenance = 'manual' | 'geocoding'
+
+export type CoordinateAccuracy = 'exact' | 'street' | 'locality'
+
+export type ResolutionStatus =
+  | 'pending'
+  | 'resolved'
+  | 'not_found'
+  | 'ambiguous'
+  | 'temporarily_failed'
+
+export type LocationResolutionRecord = {
+  status: ResolutionStatus
+  attemptedAt: string
+  providerId: string
+  addressSnapshot: string
+  accuracy?: CoordinateAccuracy
+  errorMessage?: string
+  candidateCount?: number
+}
+
+export type VaultCoords = {
+  lat: number
+  lng: number
+  provenance: CoordinateProvenance
+  addressSnapshot: string
+  resolvedAt: string
+  accuracy?: CoordinateAccuracy
+}
+
 export type FoodSpotBranch = {
   id: string
   name: string
   address: string
   mapUrl: string
+  coords?: VaultCoords | null
+  resolution?: LocationResolutionRecord | null
 }
 
 export type ChecklistItem = {

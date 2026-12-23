@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Bell, FolderLock, Heart, Home, NotebookPen } from 'lucide-react'
+import { Bell, Compass, FolderLock, Heart, Home, NotebookPen } from 'lucide-react'
 import { BrandIcon, CategoryIcon } from '../../lib/icons'
 import { layers } from '../../design/layers'
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion'
@@ -19,6 +19,8 @@ type FloatingNavProps = {
   onSelectReminders: () => void
   favoritesActive: boolean
   onSelectFavorites: () => void
+  nearbyActive?: boolean
+  onSelectNearby?: () => void
 }
 
 type NavItem = {
@@ -53,6 +55,8 @@ export function FloatingNav({
   onSelectReminders,
   favoritesActive,
   onSelectFavorites,
+  nearbyActive = false,
+  onSelectNearby,
 }: FloatingNavProps) {
   const [showCategories, setShowCategories] = useState(false)
   const [isCompact, setIsCompact] = useState(
@@ -86,7 +90,12 @@ export function FloatingNav({
   }, [])
 
   const isEverything =
-    !notesActive && !docsActive && !remindersActive && !favoritesActive && selectedCategoryId === null
+    !notesActive &&
+    !docsActive &&
+    !remindersActive &&
+    !favoritesActive &&
+    !nearbyActive &&
+    selectedCategoryId === null
 
   const primaryItems: NavItem[] = [
     {
@@ -137,6 +146,19 @@ export function FloatingNav({
       active: favoritesActive,
       onClick: onSelectFavorites,
     },
+    ...(onSelectNearby
+      ? [
+          {
+            key: 'nearby',
+            label: 'Nearby',
+            icon: (size: number) => (
+              <BrandIcon icon={Compass} size={size} tone={nearbyActive ? 'ink' : 'accent'} />
+            ),
+            active: nearbyActive,
+            onClick: onSelectNearby,
+          },
+        ]
+      : []),
   ]
 
   const categoryItems: NavItem[] = categories.map((category) => ({

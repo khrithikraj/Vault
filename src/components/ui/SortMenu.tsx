@@ -27,11 +27,11 @@ export function SortMenu<T extends string>({ value, options, onChange }: SortMen
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLUListElement>(null)
-  const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
   const listboxId = useId()
   const reducedMotion = usePrefersReducedMotion()
   const current = options.find((option) => option.value === value)
   const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value))
+  const isPositioned = position !== null
 
   const closeMenu = (restoreFocus = false) => {
     setOpen(false)
@@ -58,12 +58,12 @@ export function SortMenu<T extends string>({ value, options, onChange }: SortMen
       }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
         event.preventDefault()
-        setActiveIndex((currentIndex) => {
-          if (event.key === 'Home') return 0
-          if (event.key === 'End') return options.length - 1
-          const offset = event.key === 'ArrowDown' ? 1 : -1
-          return (currentIndex + offset + options.length) % options.length
-        })
+        const nextIndex = event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? options.length - 1
+            : (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length
+        setActiveIndex(nextIndex)
         return
       }
       if ((event.key === 'Enter' || event.key === ' ') && document.activeElement !== triggerRef.current) {
@@ -84,9 +84,24 @@ export function SortMenu<T extends string>({ value, options, onChange }: SortMen
   }, [activeIndex, onChange, open, options])
 
   useEffect(() => {
-    if (!open) return
-    optionRefs.current[activeIndex]?.focus()
-  }, [activeIndex, open])
+    if (!open || !isPositioned) return
+    let focusFrame = 0
+    let attempts = 0
+    const focusWhenVisible = () => {
+      const panel = panelRef.current
+      if (!panel) return
+      const option = panel.querySelectorAll<HTMLButtonElement>('[role="option"]')[activeIndex]
+      if (!option) return
+      if (getComputedStyle(option).visibility !== 'visible' && attempts < 3) {
+        attempts += 1
+        focusFrame = window.requestAnimationFrame(focusWhenVisible)
+        return
+      }
+      option.focus()
+    }
+    focusFrame = window.requestAnimationFrame(focusWhenVisible)
+    return () => window.cancelAnimationFrame(focusFrame)
+  }, [activeIndex, isPositioned, open])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -177,7 +192,6 @@ export function SortMenu<T extends string>({ value, options, onChange }: SortMen
               {options.map((option, index) => (
                 <li key={option.value}>
                   <button
-                    ref={(element) => { optionRefs.current[index] = element }}
                     type="button"
                     role="option"
                     aria-selected={option.value === value}

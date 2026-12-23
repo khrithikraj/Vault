@@ -1,8 +1,12 @@
+import { Capacitor } from '@capacitor/core'
+import { App as CapApp } from '@capacitor/app'
+import { Share } from '@capacitor/share'
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { motion, Reorder, useDragControls } from 'motion/react'
-import { Bell, BellOff, Check, Clock, Copy, GripVertical, Loader2, Plus, Share2, Trash2 } from 'lucide-react'
+import { AlertCircle, Bell, BellOff, Check, Clock, Copy, GripVertical, Loader2, Plus, Share2, Trash2 } from 'lucide-react'
 import type { ChecklistItem, ChecklistReminder, DailyChecklistCompletion, Note, Weekday } from '../types/app'
 import { createSharedNote } from '../lib/share'
+import { copyTextToClipboard } from '../lib/clipboard'
 import { formatNoteForClipboard } from '../lib/quickActions'
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion'
 import { ShareStatusPanel } from './ShareStatusPanel'
@@ -20,6 +24,24 @@ import { ReminderControl } from './notes/ReminderControl'
  *  timestamp the rest of the Vault uses. Deterministic 3-letter months so the
  *  label always reads "03 SEP" regardless of locale. */
 const META_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const NOTE_AUTOSAVE_DELAY_MS = 5000
+
+type NoteDraft = Pick<Note, 'title' | 'body' | 'checklist'>
+
+function sameNoteDraft(left: NoteDraft, right: NoteDraft): boolean {
+  return left.title === right.title &&
+    left.body === right.body &&
+    JSON.stringify(left.checklist) === JSON.stringify(right.checklist)
+}
+
+function copyNoteDraft(draft: NoteDraft): NoteDraft {
+  return {
+    title: draft.title,
+    body: draft.body,
+    checklist: draft.checklist.map((item) => ({ ...item })),
+  }
+}
+
 function formatMetaDate(iso: string): string {
   const date = new Date(iso)
   const day = String(date.getDate()).padStart(2, '0')
@@ -30,6 +52,7 @@ export function NoteEditor({
   note,
   onDelete,
   onUpdate,
+  onClose,
   reminders,
   dailyCompletions,
   onUpsertReminder,
@@ -40,8 +63,9 @@ export function NoteEditor({
   registerCloseHandler,
 }: {
   note: Note
-  onDelete: () => void
-  onUpdate: (patch: Partial<Pick<Note, 'title' | 'body' | 'checklist' | 'is_favorite'>>) => Promise<void>
+  onDelete: () => Promise<boolean>
+  onUpdate: (patch: Partial<Pick<Note, 'title' | 'body' | 'checklist' | 'is_favorite'>>) => Promise<boolean>
+  onClose: () => void | Promise<void>
   reminders: ChecklistReminder[]
   dailyCompletions: DailyChecklistCompletion[]
   onUpsertReminder: (input: { checklistItemId?: string | null; localTime: string; enabled: boolean; recurrence?: ReminderRecurrence; dayOfWeek?: Weekday | null; weekdays?: Weekday[] | null; fireOnDate?: string | null; timezone?: string }) => void
@@ -51,15 +75,28 @@ export function NoteEditor({
   onDisableNotifications: () => Promise<{ message?: string }>
   /** Lets the surrounding overlay ask the editor how to close. A handler returns
    *  `true` when it has handled the close itself (e.g. deleting an empty note). */
-  registerCloseHandler?: (handler: () => boolean) => void
+  registerCloseHandler?: (handler: (() => Promise<boolean>) | null) => void
 }) {
+  const savedDraftRef = useRef<NoteDraft>({
+    title: note.title,
+    body: note.body,
+    checklist: note.checklist,
+  })
   const [title, setTitle] = useState(note.title)
   const [body, setBody] = useState(note.body)
   const [checklist, setChecklist] = useState<ChecklistItem[]>(note.checklist)
   const [newItemText, setNewItemText] = useState('')
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const openedFor = useRef(note.id)
-  const lastSaved = useRef({ title: note.title, body: note.body, checklist: note.checklist })
+  const draftRef = useRef<NoteDraft>({ title, body, checklist })
+  const onUpdateRef = useRef(onUpdate)
+  const savePromiseRef = useRef<Promise<boolean> | null>(null)
+  const flushRequestedRef = useRef(false)
+  const mountedRef = useRef(true)
+  const deletingRef = useRef(false)
+  draftRef.current = { title, body, checklist }
+  onUpdateRef.current = onUpdate
   const reducedMotion = usePrefersReducedMotion()
   const [shareState, setShareState] = useState<'idle' | 'sharing' | 'done' | 'error'>('idle')
   const [shareUrl, setShareUrl] = useState('')
@@ -92,6 +129,60 @@ export function NoteEditor({
   const displayedIncompleteChecklist = displayedChecklist.filter((item) => !item.done)
 
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const saveNow = useCallback(async (): Promise<boolean> => {
+    if (savePromiseRef.current) {
+      flushRequestedRef.current = true
+      return savePromiseRef.current
+    }
+
+    flushRequestedRef.current = true
+    const request = (async () => {
+      while (flushRequestedRef.current) {
+        flushRequestedRef.current = false
+        const snapshot = copyNoteDraft(draftRef.current)
+        if (sameNoteDraft(snapshot, savedDraftRef.current)) continue
+        if (mountedRef.current) {
+          setSaving(true)
+          setSaveError('')
+        }
+
+        try {
+          const persisted = await onUpdateRef.current(snapshot)
+          if (!persisted) {
+            throw new Error('Vault did not confirm the note was saved. Your changes are still here; retry the save.')
+          }
+          savedDraftRef.current = snapshot
+        } catch (error) {
+          flushRequestedRef.current = false
+          if (mountedRef.current) {
+            setSaveError(error instanceof Error ? error.message : 'The note could not be saved. Your changes are still here; retry the save.')
+          }
+          return false
+        }
+
+        if (!sameNoteDraft(snapshot, draftRef.current) && flushRequestedRef.current) {
+          continue
+        }
+      }
+      return true
+    })()
+    savePromiseRef.current = request
+
+    try {
+      return await request
+    } finally {
+      if (savePromiseRef.current === request) savePromiseRef.current = null
+      if (mountedRef.current) setSaving(false)
+    }
+  }, [])
+
+  useEffect(() => {
     void getNotificationStatus().then(setNotificationStatus)
   }, [])
 
@@ -101,7 +192,9 @@ export function NoteEditor({
     setTitle(note.title)
     setBody(note.body)
     setChecklist(note.checklist)
-    lastSaved.current = { title: note.title, body: note.body, checklist: note.checklist }
+    savedDraftRef.current = { title: note.title, body: note.body, checklist: note.checklist }
+    draftRef.current = savedDraftRef.current
+    setSaveError('')
     setShareState('idle')
     setShareUrl('')
     setShareError('')
@@ -109,34 +202,73 @@ export function NoteEditor({
     setReorderMode(false)
   }
 
-  // Closing the editor once kept the "back" semantics: an empty note is discarded
-  // (soft-deleted), anything with content is simply closed.
   useEffect(() => {
-    registerCloseHandler?.(() => {
+    const handleCloseRequest = async () => {
+      if (deletingRef.current) return true
       if (!title.trim() && !body.trim() && checklist.length === 0) {
-        onDelete()
-        return true
+        setSaving(true)
+        setSaveError('')
+        try {
+          const deleted = await onDelete()
+          if (!deleted) {
+            setSaveError('The empty note could not be deleted. It remains open so you can retry.')
+            return false
+          }
+          deletingRef.current = true
+          return true
+        } catch (error) {
+          setSaveError(error instanceof Error ? error.message : 'The empty note could not be deleted. It remains open so you can retry.')
+          return false
+        } finally {
+          if (mountedRef.current) setSaving(false)
+        }
       }
-      return false
-    })
-  }, [registerCloseHandler, title, body, checklist, onDelete])
+      return saveNow()
+    }
+    registerCloseHandler?.(handleCloseRequest)
+    return () => registerCloseHandler?.(null)
+  }, [registerCloseHandler, title, body, checklist, onDelete, saveNow])
 
-  // Autosave when user pauses typing
   useEffect(() => {
-    const timeout = setTimeout(() => {
-      const unchanged =
-        title === lastSaved.current.title &&
-        body === lastSaved.current.body &&
-        JSON.stringify(checklist) === JSON.stringify(lastSaved.current.checklist)
-      if (unchanged) {
-        return
-      }
-      lastSaved.current = { title, body, checklist }
-      setSaving(true)
-      void onUpdate({ title, body, checklist }).finally(() => setSaving(false))
-    }, 600)
+    const draft = { title, body, checklist }
+    if (sameNoteDraft(draft, savedDraftRef.current)) return
+    const timeout = setTimeout(() => void saveNow(), NOTE_AUTOSAVE_DELAY_MS)
     return () => clearTimeout(timeout)
-  }, [title, body, checklist, onUpdate])
+  }, [title, body, checklist, saveNow])
+
+  useEffect(() => {
+    const flushIfBackgrounded = () => {
+      if (document.visibilityState === 'hidden') void saveNow()
+    }
+    document.addEventListener('visibilitychange', flushIfBackgrounded)
+    let active = true
+    let listener: { remove: () => Promise<void> } | undefined
+    void CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (!isActive) void saveNow()
+    }).then((registeredListener) => {
+      if (active) listener = registeredListener
+      else void registeredListener.remove()
+    }).catch((error: unknown) => {
+      if (active && mountedRef.current) {
+        setSaveError(`Background save notifications could not be registered: ${error instanceof Error ? error.message : 'Unknown error.'}`)
+      }
+    })
+    return () => {
+      active = false
+      document.removeEventListener('visibilitychange', flushIfBackgrounded)
+      if (listener) void listener.remove()
+    }
+  }, [saveNow])
+
+  useEffect(() => {
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      if (sameNoteDraft(draftRef.current, savedDraftRef.current) && !saving) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warnBeforeLeaving)
+    return () => window.removeEventListener('beforeunload', warnBeforeLeaving)
+  }, [saving, title, body, checklist])
 
   const addChecklistItem = () => {
     const text = newItemText.trim()
@@ -190,10 +322,22 @@ export function NoteEditor({
   }
 
   const handleManualSave = async () => {
-    setSaving(true)
-    lastSaved.current = { title, body, checklist }
-    await onUpdate({ title, body, checklist })
-    setSaving(false)
+    await saveNow()
+  }
+
+  const handleDelete = async () => {
+    setSaveError('')
+    try {
+      const deleted = await onDelete()
+      if (!deleted) {
+        setSaveError('The note could not be deleted. It remains open so you can retry.')
+        return
+      }
+      deletingRef.current = true
+      await onClose()
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'The note could not be deleted. It remains open so you can retry.')
+    }
   }
 
   const handleCopyNote = async () => {
@@ -242,25 +386,34 @@ export function NoteEditor({
     try {
       const { url } = await createSharedNote({ ...note, title, body, checklist })
       setShareUrl(url)
-      if (typeof navigator.share === 'function') {
+      if (Capacitor.isNativePlatform()) {
+        try {
+          await Share.share({ title: title || note.title, text: `Check this out on Raj's Vault`, url })
+        } catch {
+          setShareError('The native share sheet could not be opened. You can copy the link below.')
+        }
+      } else if (typeof navigator.share === 'function') {
         try {
           await navigator.share({ title: title || note.title, text: `Check this out on Raj's Vault`, url })
-          setShareState('idle')
-          return
         } catch {
-          // User cancelled the sheet — leave the copy panel open.
+          setShareError('Sharing was cancelled or unavailable. The link remains available to copy below.')
         }
       }
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url)
-      }
-      setShareState('done')
-      window.setTimeout(() => setShareState('idle'), 3000)
+      setShareState('idle')
     } catch (err) {
       setShareState('error')
       setShareUrl('')
       setShareError(err instanceof Error ? err.message : 'Unknown error.')
     }
+  }
+
+  const handleCopyShareUrl = async () => {
+    const copied = await copyTextToClipboard(shareUrl)
+    if (copied) {
+      setShareState('done')
+      window.setTimeout(() => setShareState('idle'), 3000)
+    }
+    return copied
   }
 
   // An exact-date "Once" reminder spells its date out in the label, so the chosen
@@ -336,12 +489,12 @@ export function NoteEditor({
   })()
 
   const moreItems: MoreActionItem[] = [
-    { id: 'save', label: 'Save', icon: Check, onSelect: () => void handleManualSave() },
+    { id: 'save', label: 'Save', icon: Check, disabled: saving, onSelect: () => void handleManualSave() },
     { id: 'share', label: 'Share', icon: Share2, onSelect: () => void handleShare() },
     { id: 'reminder', label: 'Reminder', icon: Clock, trailing: reminderTrailing, onSelect: () => setReminderOpen(true) },
     notificationsItem,
     { id: 'copy', label: copied ? 'Copied' : 'Copy', icon: copied ? Check : Copy, onSelect: () => void handleCopyNote() },
-    { id: 'delete', label: 'Delete', icon: Trash2, danger: true, divider: true, onSelect: onDelete },
+    { id: 'delete', label: 'Delete', icon: Trash2, disabled: saving, danger: true, divider: true, onSelect: () => void handleDelete() },
   ]
 
   return (
@@ -404,12 +557,28 @@ export function NoteEditor({
           </div>
         </div>
 
-        {saving || notificationMessage ? (
+        {saving || saveError || notificationMessage ? (
           <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             {saving ? (
               <span className="vault-label flex items-center gap-1 text-ink-soft">
                 <Loader2 size={10} className="animate-spin" /> Saving…
               </span>
+            ) : null}
+            {saveError ? (
+              <div className="flex min-w-0 flex-wrap items-center gap-2" role="alert">
+                <p className="vault-meta flex min-w-0 items-start gap-1 text-danger">
+                  <AlertCircle size={12} className="mt-0.5 shrink-0" />
+                  {saveError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleManualSave()}
+                  disabled={saving}
+                  className="vault-action underline text-danger disabled:opacity-50"
+                >
+                  Retry save
+                </button>
+              </div>
             ) : null}
             {notificationMessage ? (
               <p className="vault-meta min-w-0 text-ink-soft" role="status">{notificationMessage}</p>
@@ -450,11 +619,7 @@ export function NoteEditor({
         state={shareState}
         url={shareUrl}
         error={shareError}
-        onCopy={() => {
-          if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(shareUrl)
-          setShareState('done')
-          window.setTimeout(() => setShareState('idle'), 3000)
-        }}
+        onCopy={handleCopyShareUrl}
       />
 
       {/* Note Body — editorial writing surface */}

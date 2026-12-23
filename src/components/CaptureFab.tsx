@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Camera, CheckCircle2, CopyX, Eye, ImagePlus } from 'lucide-react'
+import { Camera, CheckCircle2, CopyX, Eye, ImagePlus, Loader2, MapPin, X } from 'lucide-react'
 import { fallbackFieldSchema, getErrorMessage } from '../lib/fields'
 import { buildScreenshotAutofill, extractScreenshotText, type ScreenshotExtraction } from '../lib/screenshotAutofill'
 import { findItemDuplicates } from '../lib/duplicates'
@@ -9,6 +9,9 @@ import { AddMenu } from './AddMenu'
 import { layers } from '../design/layers'
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion'
 import { VaultDialog } from './ui/VaultDialog'
+import { areCoordsFresh, COORDS_KEY, createVaultCoords, parseCoords } from '../lib/geo'
+import { parseCoordinatePair, parseMapUrl } from '../lib/mapUrlParser'
+import { isSupportedShortMapUrl, resolveShortMapUrl } from '../lib/shortUrlResolver'
 import type { Category, FieldDefinition, VaultItem } from '../types/app'
 
 type CapturQuickAdd = 'choose' | 'item' | 'note' | 'document' | 'reminder'
@@ -114,6 +117,8 @@ export function CaptureFab({
     categoryId: string
     values: Record<string, string>
   }>({ categoryId: '', values: {} })
+  const [resolvingCoords, setResolvingCoords] = useState(false)
+  const [coordFeedback, setCoordFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null)
   const reducedMotion = usePrefersReducedMotion()
 
   const fabRef = useRef<HTMLButtonElement>(null)
@@ -302,7 +307,76 @@ export function CaptureFab({
 
   const setFieldValue = (key: string, value: string) => {
     setFieldError('')
-    setValues((current) => ({ ...current, [key]: value }))
+    setCoordFeedback(null)
+    setValues((current) => {
+      const next = { ...current, [key]: value }
+      if (key === 'address' || key === 'location') {
+        const existing = current[COORDS_KEY] ? parseCoords(current[COORDS_KEY]) : null
+        if (existing && !areCoordsFresh(existing, value)) {
+          delete next[COORDS_KEY]
+        }
+      }
+      return next
+    })
+  }
+
+  const handleResolveShortUrlInWizard = async (shortUrl: string) => {
+    setCoordFeedback(null)
+    setResolvingCoords(true)
+    try {
+      const res = await resolveShortMapUrl(shortUrl)
+      if (res.success) {
+        const addr = (values.address || values.location || '').trim()
+        const created = createVaultCoords({
+          lat: res.coords.lat,
+          lng: res.coords.lng,
+          address: addr,
+          provenance: 'manual',
+        })
+        if (created) {
+          setValues((prev) => ({
+            ...prev,
+            [COORDS_KEY]: JSON.stringify(created),
+          }))
+          setCoordFeedback({
+            type: 'success',
+            message: `Coordinates resolved: ${res.coords.lat.toFixed(4)}, ${res.coords.lng.toFixed(4)}`,
+          })
+        }
+      } else {
+        setCoordFeedback({
+          type: 'error',
+          message: res.message,
+        })
+      }
+    } catch (err) {
+      setCoordFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to resolve map short link.',
+      })
+    } finally {
+      setResolvingCoords(false)
+    }
+  }
+
+  const handleAttachDetectedCoords = (coords: { lat: number; lng: number }, addrText: string) => {
+    setCoordFeedback(null)
+    const created = createVaultCoords({
+      lat: coords.lat,
+      lng: coords.lng,
+      address: addrText.trim(),
+      provenance: 'manual',
+    })
+    if (created) {
+      setValues((prev) => ({
+        ...prev,
+        [COORDS_KEY]: JSON.stringify(created),
+      }))
+      setCoordFeedback({
+        type: 'success',
+        message: `Coordinates attached: ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`,
+      })
+    }
   }
 
   const handlePhotoPick = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -502,12 +576,7 @@ export function CaptureFab({
     window.requestAnimationFrame(() => fabRef.current?.focus())
   }
 
-  // Stable dialog close handler. The capture wizard re-renders on every keystroke
-  // (values state), and VaultDialog's focus management re-runs when its `onClose`
-  // prop identity changes — which would blur the active title input and dismiss
-  // the mobile keyboard after a single character. Keeping this identity stable is
-  // what lets continuous typing keep focus, exactly like the Note editor.
-  const closeDialog = useCallback(() => setOpen(false), [])
+  const closeDialog = () => setOpen(false)
 
   return (
     <>
@@ -844,6 +913,127 @@ export function CaptureFab({
                                     </div>
                                   )}
                                 </div>
+
+                                {(fieldAtStep(stepIndex)!.key === 'address' || fieldAtStep(stepIndex)!.key === 'location') ? (
+                                  <>
+                                    {values[COORDS_KEY] ? (() => {
+                                      const attached = parseCoords(values[COORDS_KEY])
+                                      if (!attached) return null
+                                      return (
+                                        <div className="mt-2.5 flex items-center justify-between rounded border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-accent">
+                                          <div className="flex items-center gap-1.5 min-w-0">
+                                            <MapPin size={13} className="shrink-0" />
+                                            <span className="truncate">Attached coordinates: {attached.lat.toFixed(4)}, {attached.lng.toFixed(4)}</span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setValues((prev) => {
+                                                const next = { ...prev }
+                                                delete next[COORDS_KEY]
+                                                return next
+                                              })
+                                              setCoordFeedback(null)
+                                            }}
+                                            className="text-ink-soft hover:text-red-400 ml-2"
+                                            title="Remove coordinates"
+                                            aria-label="Remove coordinates"
+                                          >
+                                            <X size={12} />
+                                          </button>
+                                        </div>
+                                      )
+                                    })() : (() => {
+                                      const text = (values[fieldAtStep(stepIndex)!.key] ?? '').trim()
+                                      if (!text) return null
+                                      if (isSupportedShortMapUrl(text)) {
+                                        return (
+                                          <div className="mt-2.5 flex items-center justify-between rounded border border-ink/20 bg-ink/5 px-3 py-2 text-xs">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                              <MapPin size={13} className="text-accent shrink-0" />
+                                              <span className="truncate text-ink-soft">Google Maps short link detected</span>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              disabled={resolvingCoords}
+                                              onClick={() => void handleResolveShortUrlInWizard(text)}
+                                              className="vault-action ml-2 shrink-0 text-accent hover:underline disabled:opacity-50 inline-flex items-center gap-1"
+                                            >
+                                              {resolvingCoords ? (
+                                                <>
+                                                  <Loader2 size={11} className="animate-spin" /> Resolving...
+                                                </>
+                                              ) : (
+                                                '[ Resolve coordinates ]'
+                                              )}
+                                            </button>
+                                          </div>
+                                        )
+                                      }
+                                      const pair = parseCoordinatePair(text)
+                                      if (pair) {
+                                        return (
+                                          <div className="mt-2.5 flex items-center justify-between rounded border border-ink/20 bg-ink/5 px-3 py-2 text-xs">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                              <MapPin size={13} className="text-accent shrink-0" />
+                                              <span className="truncate text-ink-soft">Coordinates detected ({pair.lat.toFixed(4)}, {pair.lng.toFixed(4)})</span>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleAttachDetectedCoords(pair, text)}
+                                              className="vault-action ml-2 shrink-0 text-accent hover:underline"
+                                            >
+                                              [ Use coordinates ]
+                                            </button>
+                                          </div>
+                                        )
+                                      }
+                                      const mapParsed = parseMapUrl(text)
+                                      if (mapParsed.success) {
+                                        return (
+                                          <div className="mt-2.5 flex items-center justify-between rounded border border-ink/20 bg-ink/5 px-3 py-2 text-xs">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                              <MapPin size={13} className="text-accent shrink-0" />
+                                              <span className="truncate text-ink-soft">Map coordinates found ({mapParsed.coords.lat.toFixed(4)}, {mapParsed.coords.lng.toFixed(4)})</span>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleAttachDetectedCoords(mapParsed.coords, text)}
+                                              className="vault-action ml-2 shrink-0 text-accent hover:underline"
+                                            >
+                                              [ Attach coordinates ]
+                                            </button>
+                                          </div>
+                                        )
+                                      }
+                                      return null
+                                    })()}
+
+                                    {coordFeedback ? (
+                                      <div
+                                        className={`mt-2 flex items-start gap-1.5 rounded p-2 text-xs ${
+                                          coordFeedback.type === 'error'
+                                            ? 'bg-red-500/10 text-red-400'
+                                            : coordFeedback.type === 'success'
+                                              ? 'bg-accent/10 text-accent'
+                                              : 'bg-ink/10 text-ink-soft'
+                                        }`}
+                                        role="alert"
+                                      >
+                                        <span className="flex-1">{coordFeedback.message}</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => setCoordFeedback(null)}
+                                          className="text-current opacity-70 hover:opacity-100"
+                                          aria-label="Dismiss feedback"
+                                        >
+                                          <X size={11} />
+                                        </button>
+                                      </div>
+                                    ) : null}
+                                  </>
+                                ) : null}
+
                                 {fieldAtStep(stepIndex)!.key === 'title'
                                 && earlyDuplicateInput.categoryId === categoryId
                                 && earlyDuplicateInput.values.title === values.title
@@ -1080,7 +1270,100 @@ export function CaptureFab({
                             </button>
                           ))}
                         </div>
+                        {values[COORDS_KEY] ? (() => {
+                          const coordsObj = parseCoords(values[COORDS_KEY])
+                          return coordsObj ? (
+                            <div className="flex items-center justify-between border-t border-ink/10 bg-accent/5 px-3.5 py-2.5 text-xs text-accent">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <MapPin size={12} className="shrink-0" />
+                                <span className="truncate">Coordinates attached: {coordsObj.lat.toFixed(4)}, {coordsObj.lng.toFixed(4)}</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setValues((prev) => {
+                                    const next = { ...prev }
+                                    delete next[COORDS_KEY]
+                                    return next
+                                  })
+                                }}
+                                className="text-ink-soft hover:text-red-400 ml-2"
+                                title="Remove attached coordinates"
+                                aria-label="Remove attached coordinates"
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          ) : null
+                        })() : null}
                       </div>
+
+                      {(() => {
+                        if (values[COORDS_KEY]) return null
+                        const addrText = (values.address || values.location || '').trim()
+                        if (!addrText) return null
+                        if (isSupportedShortMapUrl(addrText)) {
+                          return (
+                            <div className="mt-3 flex items-center justify-between rounded border border-ink/20 bg-ink/5 px-3 py-2 text-xs">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <MapPin size={12} className="text-accent shrink-0" />
+                                <span className="truncate text-ink-soft">Google Maps short link in location</span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={resolvingCoords}
+                                onClick={() => void handleResolveShortUrlInWizard(addrText)}
+                                className="vault-action ml-2 shrink-0 text-accent hover:underline disabled:opacity-50 inline-flex items-center gap-1"
+                              >
+                                {resolvingCoords ? (
+                                  <>
+                                    <Loader2 size={11} className="animate-spin" /> Resolving...
+                                  </>
+                                ) : (
+                                  '[ Resolve coordinates ]'
+                                )}
+                              </button>
+                            </div>
+                          )
+                        }
+                        const pair = parseCoordinatePair(addrText)
+                        if (pair) {
+                          return (
+                            <div className="mt-3 flex items-center justify-between rounded border border-ink/20 bg-ink/5 px-3 py-2 text-xs">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <MapPin size={12} className="text-accent shrink-0" />
+                                <span className="truncate text-ink-soft">Coordinates found ({pair.lat.toFixed(4)}, {pair.lng.toFixed(4)})</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleAttachDetectedCoords(pair, addrText)}
+                                className="vault-action ml-2 shrink-0 text-accent hover:underline"
+                              >
+                                [ Attach coordinates ]
+                              </button>
+                            </div>
+                          )
+                        }
+                        const mapParsed = parseMapUrl(addrText)
+                        if (mapParsed.success) {
+                          return (
+                            <div className="mt-3 flex items-center justify-between rounded border border-ink/20 bg-ink/5 px-3 py-2 text-xs">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <MapPin size={12} className="text-accent shrink-0" />
+                                <span className="truncate text-ink-soft">Map coordinates found</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleAttachDetectedCoords(mapParsed.coords, addrText)}
+                                className="vault-action ml-2 shrink-0 text-accent hover:underline"
+                              >
+                                [ Attach coordinates ]
+                              </button>
+                            </div>
+                          )
+                        }
+                        return null
+                      })()}
 
                       {duplicates.length > 0 && !duplicateAcknowledged ? (
                         <div className="mt-4 rounded border border-amber-500/40 bg-amber-950/20 p-4">

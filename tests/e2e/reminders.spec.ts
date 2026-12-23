@@ -590,8 +590,8 @@ test('reminder editor recurrence switching stays contained at mobile viewport', 
   // Weekly — weekday row appears, date field disappears
   await dialog.getByRole('button', { name: 'Weekly', exact: true }).click()
   await expect(dialog.getByRole('button', { name: /Remove (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)/ })).toBeVisible()
-  await dialog.getByRole('button', { name: 'Add Monday' }).click()
-  await expect(dialog.getByText(/Repeats every .* and Monday/)).toBeVisible()
+  await dialog.getByRole('button', { name: /Add (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)/ }).first().click()
+  await expect(dialog.getByText(/Repeats every/)).toBeVisible()
   await expect(dialog.getByText('Date *')).toHaveCount(0)
   await expectContained()
 

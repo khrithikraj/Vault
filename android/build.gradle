@@ -38,6 +38,10 @@ subprojects {
                 }
             }
         }
+        def kotlinExt = project.extensions.findByName("kotlin")
+        if (kotlinExt != null) {
+            kotlinExt.jvmToolchain(17)
+        }
     }
 }
 

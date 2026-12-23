@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.khrithikraj.vault",
+      "sha256_cert_fingerprints": [
+        "48:7A:60:39:54:E5:60:2A:AE:57:F5:D8:2B:E4:CC:8D:90:4C:FD:0E:CF:9B:28:7B:46:D8:4B:6B:62:20:F9:9A"
+      ]
+    }
+  }
+]

@@ -22,6 +22,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         registerPlugin(VaultAlarmPlugin.class);
+        registerPlugin(VaultLocationSettingsPlugin.class);
         super.onCreate(savedInstanceState);
         applyKeyboardAwareInsets();
         handleAlarmIntent(getIntent());

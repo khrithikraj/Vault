@@ -79,7 +79,8 @@ test('account dialog traps and restores focus while isolating the page', async (
   await openDemo(page)
 
   const accountTrigger = page.getByRole('button', { name: 'Preview mode account panel' })
-  await accountTrigger.click()
+  await accountTrigger.focus()
+  await accountTrigger.press('Enter')
 
   const dialog = page.getByRole('dialog', { name: 'Account' })
   await expect(dialog).toBeVisible()
@@ -102,8 +103,11 @@ test('nested confirmation closes one dialog at a time', async ({ page }) => {
   await openDemo(page)
 
   const accountTrigger = page.getByRole('button', { name: 'Preview mode account panel' })
-  await accountTrigger.click()
-  await page.getByRole('button', { name: 'Exit preview' }).click()
+  await accountTrigger.focus()
+  await accountTrigger.press('Enter')
+  const exitPreview = page.getByRole('button', { name: 'Exit preview' })
+  await exitPreview.focus()
+  await exitPreview.press('Enter')
 
   const confirmation = page.getByRole('dialog', { name: 'Exit preview?' })
   await expect(confirmation).toBeVisible()
@@ -175,6 +179,7 @@ test('mobile floating navigation follows document scroll with hysteresis', async
   await openDemo(page)
 
   const dock = page.locator('.float-nav')
+  await page.evaluate(() => window.scrollTo(0, 0))
   await expect(dock).toHaveAttribute('data-compact', 'false')
 
   await page.evaluate(() => window.scrollTo(0, 56))
@@ -214,16 +219,17 @@ test('mobile floating navigation remains compact and centered in both states', a
 
   const dock = page.locator('.float-nav')
   const expanded = await dock.boundingBox()
+  const layoutViewportWidth = await page.evaluate(() => document.documentElement.clientWidth)
   if (!expanded) throw new Error('Missing expanded navigation geometry')
   expect(expanded.height).toBeLessThanOrEqual(52)
-  expect(Math.abs(expanded.x + expanded.width / 2 - 195)).toBeLessThanOrEqual(1)
+  expect(Math.abs(expanded.x + expanded.width / 2 - layoutViewportWidth / 2)).toBeLessThanOrEqual(1)
 
   await page.evaluate(() => window.scrollTo(0, 56))
   await expect(dock).toHaveAttribute('data-compact', 'true')
   const compact = await dock.boundingBox()
   if (!compact) throw new Error('Missing compact navigation geometry')
   expect(compact.height).toBeLessThanOrEqual(48)
-  expect(Math.abs(compact.x + compact.width / 2 - 195)).toBeLessThanOrEqual(1)
+  expect(Math.abs(compact.x + compact.width / 2 - layoutViewportWidth / 2)).toBeLessThanOrEqual(1)
 })
 
 test('desktop floating navigation remains expanded while scrolling', async ({ page }) => {
@@ -242,7 +248,8 @@ test('note editor uses the shared dialog contract', async ({ page }) => {
   expect(await page.evaluate(() => window.history.state)).toEqual({ vaultSection: true })
 
   const addItem = page.getByRole('button', { name: 'Add item' })
-  await addItem.click()
+  await addItem.focus()
+  await addItem.press('Enter')
 
   const editor = page.getByRole('dialog', { name: 'Note editor' })
   await expect(editor).toBeVisible()
@@ -265,7 +272,8 @@ test('document uploader uses the shared dialog contract', async ({ page }) => {
   await page.getByRole('button', { name: 'Documents' }).click()
 
   const addItem = page.getByRole('button', { name: 'Add item' })
-  await addItem.click()
+  await addItem.focus()
+  await addItem.press('Enter')
 
   const uploader = page.getByRole('dialog', { name: 'Add document' })
   const nameInput = page.getByLabel('Document name *')
@@ -334,7 +342,8 @@ test('category editor uses the shared dialog contract', async ({ page }) => {
   await openDemo(page)
 
   const editCategory = page.getByRole('button', { name: 'Edit Food Spots' })
-  await editCategory.click()
+  await editCategory.focus()
+  await editCategory.press('Enter')
 
   const editor = page.getByRole('dialog', { name: 'Edit category' })
   const nameInput = page.getByLabel('Category name')

@@ -13,7 +13,8 @@
  *     security-definer RPC, which is keyed by the exact token and never exposes owner_id.
  *   - The owner's `items`/`categories`/`documents` tables remain locked to the owner.
  */
- 
+
+import { Capacitor } from '@capacitor/core'
 import { supabase, supabaseConfigured } from './supabase'
 import type { Category, ChecklistItem, Note, VaultItem } from '../types/app'
 import { getBranches } from './branches'
@@ -105,9 +106,25 @@ export function generateShareToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
  
+function getShareBaseUrl(): string {
+  const configuredUrl = import.meta.env.VITE_CANONICAL_SITE_URL?.trim()
+  if (configuredUrl) {
+    const url = new URL(configuredUrl)
+    if (url.protocol !== 'https:' || url.username || url.password) {
+      throw new Error('The configured canonical share URL must be a public HTTPS origin.')
+    }
+    return url.origin
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    throw new Error('Android sharing needs the public VITE_SITE_URL configured at build time.')
+  }
+  return window.location.origin
+}
+
 /** Absolute URL for a shared snapshot. */
-export function buildShareUrl(token: string): string {
-  return `${window.location.origin}${window.location.pathname.replace(/\/$/, '')}/s/${token}`
+export function buildShareUrl(token: string, baseUrl = getShareBaseUrl()): string {
+  return new URL(`/s/${encodeURIComponent(token)}`, baseUrl).toString()
 }
  
 /**
@@ -122,6 +139,7 @@ async function insertSnapshot(
   if (!supabaseConfigured) {
     throw new Error('Sharing isn’t available because the app isn’t connected to a database yet.')
   }
+  const shareBaseUrl = getShareBaseUrl()
   // owner_id is NOT NULL (no server default) and the RLS INSERT policy requires
   // auth.uid() = owner_id, so we must supply it from the session — otherwise the
   // insert fails with a null-not-null violation. Mirrors addItem / uploadDocument.
@@ -155,7 +173,7 @@ async function insertSnapshot(
   if (error || !data) {
     throw new Error(error?.message || 'Could not create share link.')
   }
-  const url = buildShareUrl(data.token)
+  const url = buildShareUrl(data.token, shareBaseUrl)
   tokenCache = tokenCache ?? {}
   tokenCache[data.token] = url
   return { token: data.token, url }

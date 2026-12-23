@@ -29,7 +29,7 @@ Create `.env.local` (copy from `.env.example`) with your Supabase values. Withou
 | `VITE_SUPABASE_URL`         | yes      | Supabase project URL (`https://<ref>.supabase.co`) |
 | `VITE_SUPABASE_ANON_KEY`    | yes      | Supabase anon (public) key                     |
 | `VITE_SUPABASE_BUCKET`      | no       | Storage bucket name (defaults to `vault`)      |
-| `VITE_SITE_URL`             | no       | Canonical production origin; inferred automatically on Vercel |
+| `VITE_SITE_URL`             | no       | Canonical production origin; defaults to `https://vault-nu-tan.vercel.app`, or is inferred automatically on Vercel |
 | `VITE_VAPID_PUBLIC_KEY`     | no       | Public Web Push key; required for reminder notifications |
 
 `.env.local` is gitignored — never commit secrets.
@@ -63,7 +63,7 @@ It's a static Vite build — deploy `dist/` to any static host (Netlify, Vercel,
 1. **Set the env vars** (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) on the host — not in the repo. Vite inlines them at build time. Missing them won't white-screen the app (it degrades to a "preview without a database" mode), but real auth needs real values.
 2. **Serving path**: the app uses absolute paths (`/assets/...`, `/sw.js`, `/manifest.webmanifest`), so serve from the domain root or set `base` in `vite.config.ts` if deploying to a sub-path.
 3. **SPA history fallback**: route all unmatched paths to `index.html` so deep links and the **password-reset email callback** resolve. Netlify → `public/_redirects` with `/* /index.html 200`. Vercel → Rewrites, Source `/(.*)` → Destination `/index.html`. Cloudflare → a `_redirects` file (same as Netlify).
-4. **Canonical URL**: set `VITE_SITE_URL` on non-Vercel hosts. Vercel uses `VERCEL_PROJECT_PRODUCTION_URL`. Production builds then emit canonical/Open Graph URLs plus `sitemap.xml` and its robots declaration.
+4. **Canonical URL**: set `VITE_SITE_URL` when deploying to a different domain. Vercel uses `VERCEL_PROJECT_PRODUCTION_URL`; local and Android builds default to `https://vault-nu-tan.vercel.app`. Production builds then emit canonical/Open Graph URLs plus `sitemap.xml` and its robots declaration.
 
 Host quick reference:
 

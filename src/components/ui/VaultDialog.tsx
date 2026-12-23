@@ -98,8 +98,10 @@ export function VaultDialog({
 }: VaultDialogProps) {
   const overlayRef = useRef<HTMLDivElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
   const titleId = useId()
   const reducedMotion = usePrefersReducedMotion()
+  onCloseRef.current = onClose
 
   useEffect(() => {
     if (!open) return
@@ -129,9 +131,9 @@ export function VaultDialog({
       const openDialogs = document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')
       if (openDialogs[openDialogs.length - 1] !== dialog) return
 
-      if (event.key === 'Escape' && onClose) {
+      if (event.key === 'Escape' && onCloseRef.current) {
         event.preventDefault()
-        onClose()
+        onCloseRef.current()
         return
       }
       if (event.key !== 'Tab' || !dialog) return
@@ -161,9 +163,9 @@ export function VaultDialog({
       backgroundSiblings.forEach((element, index) => {
         element.inert = previouslyInert[index]
       })
-      returnFocusTarget?.focus()
+      window.requestAnimationFrame(() => returnFocusTarget?.focus())
     }
-  }, [initialFocusRef, open, onClose, returnFocusRef])
+  }, [initialFocusRef, open, returnFocusRef])
 
   const isSheet = variant === 'sheet'
   const disableMotion = honorReducedMotion && reducedMotion

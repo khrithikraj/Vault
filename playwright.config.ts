@@ -7,6 +7,8 @@ export default defineConfig({
   // when all projects run in parallel, so keep generous headroom above that.
   timeout: 90_000,
   fullyParallel: true,
+  // Keep CPU-heavy UI/OCR tests from starving the dev server and browser workers.
+  workers: 2,
   reporter: [['list'], ['html', { open: 'never' }]],
   expect: {
     timeout: 15_000,
@@ -18,6 +20,7 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:4173',
     reducedMotion: 'reduce',
+    serviceWorkers: 'block',
     trace: 'retain-on-failure',
   },
   projects: [

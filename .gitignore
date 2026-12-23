@@ -52,3 +52,4 @@ android/build/
 android/.idea/
 android/*.iml
 android/app/*.iml
+.vercel

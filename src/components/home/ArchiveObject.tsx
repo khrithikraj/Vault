@@ -110,7 +110,7 @@ export function ArchiveObject({
         <div className="flex shrink-0 items-center gap-0.5">
           {rating != null ? (
             <span
-              className="vault-data text-accent"
+              className="vault-data text-warn"
               aria-label={`Rated ${rating} out of 5`}
             >
               ★ {rating}

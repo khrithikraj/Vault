@@ -1,0 +1,15 @@
+# Prevent local secrets, APKs, native builds, and test artifacts from uploading
+.env
+.env.*
+*.local
+*.apk
+*.jks
+*.keystore
+android/
+supabase/
+docs/
+tests/
+test-results/
+playwright-report/
+.git/
+node_modules/

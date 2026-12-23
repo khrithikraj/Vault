@@ -1,5 +1,37 @@
 apply plugin: 'com.android.application'
 
+def signingPropertiesFile = file('C:/Users/Hrithik/Vault-Signing/keystore.properties')
+if (!signingPropertiesFile.isFile()) {
+    throw new GradleException(
+        "Release signing properties file is missing: ${signingPropertiesFile.absolutePath}"
+    )
+}
+
+def signingProperties = new java.util.Properties()
+def signingPropertiesStream = new java.io.FileInputStream(signingPropertiesFile)
+try {
+    signingProperties.load(signingPropertiesStream)
+} finally {
+    signingPropertiesStream.close()
+}
+
+def requiredSigningProperties = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword']
+requiredSigningProperties.each { propertyName ->
+    def propertyValue = signingProperties.getProperty(propertyName)
+    if (propertyValue == null || propertyValue.trim().isEmpty()) {
+        throw new GradleException(
+            "Required release signing property is missing or empty: ${propertyName}"
+        )
+    }
+}
+
+def vaultAppLinkHost = project.findProperty('vaultAppLinkHost')?.toString()
+    ?: System.getenv('VAULT_APP_LINK_HOST')
+    ?: 'vault-nu-tan.vercel.app'
+if (!(vaultAppLinkHost ==~ /[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*/)) {
+    throw new GradleException('vaultAppLinkHost must be a DNS hostname without a scheme or path.')
+}
+
 android {
     namespace "com.khrithikraj.vault"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +39,9 @@ android {
         applicationId "com.khrithikraj.vault"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 5
+        versionName "1.0.4"
+        manifestPlaceholders = [vaultAppLinkHost: vaultAppLinkHost]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,9 +49,18 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            storeFile file(signingProperties.getProperty('storeFile'))
+            storePassword signingProperties.getProperty('storePassword')
+            keyAlias signingProperties.getProperty('keyAlias')
+            keyPassword signingProperties.getProperty('keyPassword')
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
+            signingConfig signingConfigs.release
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }

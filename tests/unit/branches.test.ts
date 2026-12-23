@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { VaultItem } from '../../src/types/app'
+import type { FoodSpotBranch, VaultCoords, VaultItem } from '../../src/types/app'
 import {
   BRANCHES_KEY,
   branchSearchText,
@@ -142,5 +142,123 @@ describe('branches', () => {
     expect(text).toContain('Kukatpally')
     expect(text).toContain('Highway')
     expect(text).toContain('Banjara Hills Rd 12')
+  })
+
+  it('preserves valid coordinates through branch sanitization when address matches', () => {
+    const coords: VaultCoords = {
+      lat: 17.44,
+      lng: 78.49,
+      provenance: 'geocoding',
+      addressSnapshot: 'Main Road',
+      resolvedAt: '2026-09-01T00:00:00.000Z',
+    }
+    const branch = sanitizeBranch({
+      id: 'br-1',
+      name: 'Gachibowli',
+      address: 'Main Road',
+      coords,
+    })
+    expect(branch.coords).toEqual(coords)
+  })
+
+  it('invalidates branch coordinates during sanitization when address changes', () => {
+    const coords: VaultCoords = {
+      lat: 17.44,
+      lng: 78.49,
+      provenance: 'geocoding',
+      addressSnapshot: 'Old Road',
+      resolvedAt: '2026-09-01T00:00:00.000Z',
+    }
+    const branch = sanitizeBranch({
+      id: 'br-1',
+      name: 'Gachibowli',
+      address: 'New Road',
+      coords,
+    })
+    expect(branch.coords).toBeUndefined()
+  })
+
+  it('supports independent coordinates across multiple branches', () => {
+    const coords1: VaultCoords = {
+      lat: 17.44,
+      lng: 78.38,
+      provenance: 'geocoding',
+      addressSnapshot: 'Gachibowli',
+      resolvedAt: '2026-09-01T00:00:00.000Z',
+    }
+    const coords2: VaultCoords = {
+      lat: 17.42,
+      lng: 78.45,
+      provenance: 'manual',
+      addressSnapshot: 'Banjara Hills',
+      resolvedAt: '2026-09-01T00:00:00.000Z',
+    }
+
+    const branch1 = { id: 'b1', name: 'Gachibowli Outlet', address: 'Gachibowli', mapUrl: '', coords: coords1 }
+    const branch2 = { id: 'b2', name: 'Banjara Hills Outlet', address: 'Banjara Hills', mapUrl: '', coords: coords2 }
+    const branch3 = { id: 'b3', name: 'Madhapur Outlet', address: 'Madhapur', mapUrl: '' }
+
+    const item = makeItem({
+      metadata: {
+        __branches: [branch1, branch2, branch3],
+      },
+    })
+
+    const branches = getBranches(item)
+    expect(branches).toHaveLength(3)
+    expect(branches[0].coords).toEqual(coords1)
+    expect(branches[1].coords).toEqual(coords2)
+    expect(branches[2].coords).toBeUndefined()
+
+    // Ensure branch1 coordinates were not copied to branch2 or branch3
+    expect(branches[0].coords?.lat).not.toBe(branches[1].coords?.lat)
+
+    // withBranches writes all 3 branches preserving their independent coordinates
+    const updatedMeta = withBranches(item, branches)
+    const writtenBranches = updatedMeta.__branches as FoodSpotBranch[]
+    expect(writtenBranches[0].coords).toEqual(coords1)
+    expect(writtenBranches[1].coords).toEqual(coords2)
+    expect(writtenBranches[2].coords).toBeUndefined()
+  })
+
+  it('synthesizes legacy single address with coordinates when fresh', () => {
+    const legacyCoords: VaultCoords = {
+      lat: 17.385,
+      lng: 78.4867,
+      provenance: 'geocoding',
+      addressSnapshot: 'Nampally, Hyderabad',
+      resolvedAt: '2026-09-01T00:00:00.000Z',
+    }
+    const item = makeItem({
+      metadata: {
+        address: 'Nampally, Hyderabad',
+        __coords: legacyCoords,
+      },
+    })
+    const branches = getBranchesWithLegacyAddress(item)
+    expect(branches).toHaveLength(1)
+    expect(branches[0].name).toBe('Cafe')
+    expect(branches[0].address).toBe('Nampally, Hyderabad')
+    expect(branches[0].coords).toEqual(legacyCoords)
+  })
+
+  it('omits coordinates on legacy branch view if coordinates are stale against legacy address', () => {
+    const legacyCoords: VaultCoords = {
+      lat: 17.385,
+      lng: 78.4867,
+      provenance: 'geocoding',
+      addressSnapshot: 'Old Address',
+      resolvedAt: '2026-09-01T00:00:00.000Z',
+    }
+    const item = makeItem({
+      metadata: {
+        address: 'New Address',
+        __coords: legacyCoords,
+      },
+    })
+    const branches = getBranchesWithLegacyAddress(item)
+    expect(branches).toHaveLength(1)
+    expect(branches[0].address).toBe('New Address')
+    expect(branches[0].coords).toBeUndefined()
   })
 })
